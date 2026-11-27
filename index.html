@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<title>Tiempo extra</title>
+<style>
+  :root { --bg:#0f172a; --card:#1e293b; --txt:#f1f5f9; --mut:#94a3b8; --in:#22c55e; --out:#ef4444; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { height:100%; margin:0; background:var(--bg); color:var(--txt);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  main { min-height:100%; display:flex; flex-direction:column; justify-content:center;
+    gap:20px; padding:24px 20px calc(24px + env(safe-area-inset-bottom)); max-width:480px; margin:0 auto; }
+  h1 { font-size:1.4rem; margin:0; }
+  p { color:var(--mut); margin:0; line-height:1.4; }
+  .hidden { display:none !important; }
+  input, textarea { width:100%; font:inherit; font-size:1.2rem; padding:16px; border-radius:14px;
+    border:2px solid #334155; background:var(--card); color:var(--txt); }
+  input:focus, textarea:focus { outline:none; border-color:#64748b; }
+  textarea { font-size:.9rem; min-height:110px; }
+  button { font:inherit; border:0; border-radius:18px; color:#fff; cursor:pointer; }
+  .primary { background:#3b82f6; padding:16px; font-size:1.1rem; font-weight:600; }
+  .big { height:26vh; min-height:140px; font-size:2rem; font-weight:800; letter-spacing:.04em; }
+  .in { background:var(--in); } .out { background:var(--out); }
+  button:disabled { opacity:.5; }
+  .link { background:none; color:var(--mut); font-size:.9rem; padding:8px; text-decoration:underline; }
+  .who { text-align:center; color:var(--mut); }
+  .who b { color:var(--txt); font-size:1.3rem; display:block; }
+  #toast { position:fixed; left:16px; right:16px; bottom:calc(20px + env(safe-area-inset-bottom));
+    max-width:448px; margin:0 auto; padding:16px; border-radius:14px; text-align:center;
+    font-weight:600; background:var(--card); transform:translateY(140%); transition:transform .25s; }
+  #toast.show { transform:translateY(0); }
+  #toast.ok { border:2px solid var(--in); } #toast.err { border:2px solid var(--out); }
+  ul { list-style:none; margin:0; padding:0; color:var(--mut); font-size:.9rem; text-align:center; }
+  li { padding:2px 0; }
+</style>
+</head>
+<body>
+<main>
+  <!-- Pantalla 0: configuración de IDs (solo si no están fijos en CONFIG) -->
+  <section id="setup" class="hidden">
+    <h1>Configuración (una sola vez)</h1>
+    <p>Abre el formulario, llena tu número de colaborador, marca ENTRADA, y en el menú ⋮ elige
+    «Obtener enlace prellenado». Pega aquí ese enlace:</p>
+    <br>
+    <textarea id="link" placeholder="https://docs.google.com/forms/d/e/.../viewform?usp=pp_url&entry...."></textarea>
+    <br><br>
+    <button class="primary" id="saveLink" style="width:100%">Guardar</button>
+  </section>
+
+  <!-- Pantalla 1: número de colaborador -->
+  <section id="login" class="hidden">
+    <h1>Número de colaborador</h1>
+    <p>Solo te lo pido esta vez; se queda guardado en este teléfono.</p>
+    <br>
+    <input id="num" inputmode="numeric" autocomplete="off" placeholder="Ej. 1234">
+    <br><br>
+    <button class="primary" id="saveNum" style="width:100%">Continuar</button>
+  </section>
+
+  <!-- Pantalla 2: entrada / salida -->
+  <section id="home" class="hidden">
+    <div class="who">Colaborador<b id="who"></b></div>
+    <br>
+    <button class="big in" id="bIn" style="width:100%">ENTRADA</button>
+    <br><br>
+    <button class="big out" id="bOut" style="width:100%">SALIDA</button>
+    <br>
+    <ul id="hist"></ul>
+    <div style="text-align:center"><button class="link" id="change">Cambiar número</button></div>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+/* ------------------------------------------------------------------
+   CONFIG — si ya sabes los IDs de los campos, ponlos aquí y la
+   página ya no pedirá el enlace prellenado. Formato: "entry.123456789"
+------------------------------------------------------------------- */
+const CONFIG = {
+  action: "https://docs.google.com/forms/d/e/1FAIpQLSfTQZBvQD8SteWDnwn8hkLCK9g3_gWeKkiAot3GcI7jJ1Zmvg/formResponse",
+  entryNumero: "",   // campo "Numero de colaborador"
+  entryTipo:   ""    // campo "REGISTRA ENTRA O SALIDA"
+};
+
+const $ = id => document.getElementById(id);
+const store = {
+  get(k){ try { return localStorage.getItem(k); } catch(e){ return null; } },
+  set(k,v){ try { localStorage.setItem(k,v); } catch(e){} },
+  del(k){ try { localStorage.removeItem(k); } catch(e){} }
+};
+
+function ids(){
+  if (CONFIG.entryNumero && CONFIG.entryTipo) return { num: CONFIG.entryNumero, tipo: CONFIG.entryTipo };
+  try { return JSON.parse(store.get("ids") || "null"); } catch(e){ return null; }
+}
+
+function show(name){
+  ["setup","login","home"].forEach(s => $(s).classList.toggle("hidden", s !== name));
+}
+
+function route(){
+  if (!ids()) return show("setup");
+  if (!store.get("numero")) return show("login");
+  $("who").textContent = store.get("numero");
+  renderHist();
+  show("home");
+}
+
+function toast(msg, kind){
+  const t = $("toast");
+  t.textContent = msg; t.className = "show " + kind;
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.className = "", 3500);
+}
+
+/* ---- configuración desde enlace prellenado ---- */
+$("saveLink").onclick = () => {
+  try {
+    const q = new URL($("link").value.trim()).searchParams;
+    const e = [...q.entries()].filter(([k]) => k.startsWith("entry."));
+    const tipo = e.find(([,v]) => /^(ENTRADA|SALIDA)$/i.test(v));
+    const num = e.filter(x => x !== tipo);
+    if (!tipo || num.length !== 1) throw 0;
+    store.set("ids", JSON.stringify({ num: num[0][0], tipo: tipo[0] }));
+    store.set("numero", num[0][1]);
+    route();
+  } catch(err){
+    toast("Enlace no válido: deben estar llenos el número y ENTRADA", "err");
+  }
+};
+
+/* ---- número de colaborador ---- */
+$("saveNum").onclick = () => {
+  const v = $("num").value.trim();
+  if (!v) return toast("Escribe tu número de colaborador", "err");
+  store.set("numero", v); route();
+};
+$("change").onclick = () => {
+  if (confirm("¿Cambiar el número de colaborador?")) { store.del("numero"); $("num").value = ""; route(); }
+};
+
+/* ---- historial local (solo para que veas qué mandaste) ---- */
+function renderHist(){
+  let h = []; try { h = JSON.parse(store.get("hist") || "[]"); } catch(e){}
+  $("hist").innerHTML = h.map(x => `<li>${x}</li>`).join("");
+}
+function pushHist(tipo){
+  let h = []; try { h = JSON.parse(store.get("hist") || "[]"); } catch(e){}
+  const d = new Date().toLocaleString("es-MX", { weekday:"short", day:"2-digit", month:"short", hour:"2-digit", minute:"2-digit" });
+  h.unshift(`${tipo} · ${d}`); store.set("hist", JSON.stringify(h.slice(0,4))); renderHist();
+}
+
+/* ---- envío ---- */
+async function enviar(tipo){
+  const f = ids(), numero = store.get("numero");
+  const btns = [$("bIn"), $("bOut")];
+  btns.forEach(b => b.disabled = true);
+  try {
+    const body = new URLSearchParams();
+    body.set(f.num, numero);
+    body.set(f.tipo, tipo);
+    body.set("fvv", "1"); body.set("pageHistory", "0");
+    // no-cors: Google no devuelve CORS; la respuesta es opaca pero el envío se hace.
+    await fetch(CONFIG.action, { method:"POST", mode:"no-cors", body });
+    pushHist(tipo);
+    toast(`✅ Listo: ${tipo} enviada`, "ok");
+  } catch(e){
+    toast("❌ No se envió. Revisa tu conexión e inténtalo de nuevo", "err");
+  }
+  setTimeout(() => btns.forEach(b => b.disabled = false), 3000); // evita doble toque
+}
+$("bIn").onclick  = () => enviar("ENTRADA");
+$("bOut").onclick = () => enviar("SALIDA");
+
+route();
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+</script>
+</body>
+</html>
